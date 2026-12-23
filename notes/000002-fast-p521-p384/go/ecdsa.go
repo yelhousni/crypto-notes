@@ -291,8 +291,8 @@ func (k *PublicKey) VerifyRaw(digest, signature []byte) bool {
 	}
 	e := c.digest(digest)
 	var w words
-	if usePublicDivsteps {
-		w = c.n.inversePublic(&s)
+	if c.n.units || usePublicDivsteps {
+		w = c.n.inversePublicSIMD(&s)
 	} else {
 		w = c.n.inverse(&s, true)
 	}

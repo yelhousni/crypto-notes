@@ -191,3 +191,155 @@ five:
 
 done:
 	RET
+
+#define THREE_MINUS \
+ ASR $1, y, half \
+ SUB x, half, s \
+ TST $1, y \
+ CSEL NE, s, half, y \
+ CCMP NE, t, $0, $8 \
+ ADD $1, t, u \
+ CSNEG MI, u, t, t \
+ CSEL PL, half, x, x
+
+#define THREE_PLUS \
+ ASR $1, y, half \
+ ADD $1, x, s \
+ ADD s, half, s \
+ TST $1, y \
+ CSEL NE, s, half, y \
+ CCMP NE, t, $0, $8 \
+ CSNEG MI, t, t, t \
+ CSEL PL, half, x, x
+
+// Five divsteps and three vector limbs. The arguments specify the signs of
+// the five steps, preserving the period-three sequence across groups.
+#define THREE_FIVE(a, b, c, d, e) \
+ FMOVQ (atm), F1 \
+ ADD $12, atm \
+ a \
+ LIMB(0, 2, 3, V2, V3, 6, 7) \
+ b \
+ LIMB(1, 4, 5, V4, V5, 2, 3) \
+ c \
+ LIMB(2, 6, 7, V6, V7, 4, 5) \
+ d \
+ e
+
+// divideThreeNEON is a public-only period-three inversion. As in divideNEON,
+// the marker in g tracks the second matrix column, and the first follows from
+// division modulo 2^32. The short update uses 14 limbs for P-384.
+TEXT ·divideThreeNEON(SB), NOSPLIT|NOFRAME, $0-40
+	LDP   l+0(FP), (limbs, m)
+	FMOVD inverse+16(FP), F30
+	MOVD  count+24(FP), groups
+	MOVD limbsCount+32(FP), early
+	VMOVI $0x55, V25.B16
+	MOVW  $(1<<30-1), s
+	VDUP  s, V29.S4
+	MOVD  ZR, t
+	// the first matrix is 2^30 times the identity
+	MOVD  $(1<<30), u
+	MOVD  ZR, v
+	MOVD  ZR, q
+	MOVD  u, r
+
+threegroup:
+	// the low limbs of f and g after this update, read as whole words
+	MOVD  16(limbs), x
+	MOVD  32(limbs), s
+	EOR   $0x5555555555555555, x
+	EOR   $0x5555555555555555, s
+	LSR   $32, x, y
+	LSR   $32, s, half
+	MOVWU x, x
+	MOVWU s, s
+	ORR   s<<30, x
+	ORR   half<<30, y
+	NEXT(u, v, f0)
+	NEXT(q, r, g0)
+
+	// the factors of m that make the divisions of d and e exact
+	FMOVQ 16(limbs), F0
+	VEOR  V25.B16, V0.B16, V0.B16
+	VDUP  u, V26.S2
+	VMOV  q, V26.S[1]
+	VDUP  v, V27.S2
+	VMOV  r, V27.S[1]
+	MUL2S(0, 2, UQ, JK)
+	MLA2S(0, 3, VR, JK)
+	MUL2S(30, 0, JK, JK)
+	VAND  V29.B8, V28.B8, V28.B8
+	// no carry below limb 0
+	VMOVI $0, V6.B16
+	VMOVI $0, V7.B16
+	VMOVI $0, V31.B16
+	MOVD  limbs, at
+	MOVD  m, atm
+
+	// Pack the marker and compute 1/f modulo 2^32 for matrix recovery.
+	LSR   $1, f0, x
+	ORR   $(1<<61), g0, y
+	ADD   f0<<1, f0, inv
+	EOR   $2, inv
+	MOVD  $2, half
+	NEWTON
+	NEWTON
+	NEWTON
+
+
+	THREE_FIVE(THREE_MINUS, THREE_MINUS, THREE_PLUS, THREE_MINUS, THREE_MINUS)
+	THREE_FIVE(THREE_PLUS, THREE_MINUS, THREE_MINUS, THREE_PLUS, THREE_MINUS)
+	THREE_FIVE(THREE_MINUS, THREE_PLUS, THREE_MINUS, THREE_MINUS, THREE_PLUS)
+	THREE_FIVE(THREE_MINUS, THREE_MINUS, THREE_PLUS, THREE_MINUS, THREE_MINUS)
+	CMP $14, early
+	BEQ threeshort
+	THREE_FIVE(THREE_PLUS, THREE_MINUS, THREE_MINUS, THREE_PLUS, THREE_MINUS)
+	THREE_FIVE(THREE_MINUS, THREE_PLUS, THREE_MINUS, THREE_MINUS, THREE_PLUS)
+	B threeend
+threeshort:
+	FMOVQ (atm), F1
+	THREE_PLUS
+	LIMB(0, 2, 3, V2, V3, 6, 7)
+	THREE_MINUS
+	LIMB(1, 4, 5, V4, V5, 2, 3)
+	THREE_MINUS
+	THREE_PLUS
+	THREE_MINUS
+	THREE_MINUS
+	THREE_PLUS
+	THREE_MINUS
+	THREE_MINUS
+	THREE_PLUS
+	VMOV V4.B16, V6.B16
+	VMOV V5.B16, V7.B16
+threeend:
+
+	VUSHR $30, V6.D2, V6.D2 // the top limbs
+	VUSHR $30, V7.D2, V7.D2
+	VUZP1 V7.S4, V6.S4, V0.S4
+	PUT
+
+	// the matrix: v and r from what the marker has become, u and q from u·f + v·g = 2^30·f' and q·f + r·g = 2^30·g',
+	// modulo 2^32, where only two bits of f' = 2x + 1 and of g' = y count
+	MOVD  $(1<<30), s
+	ADD   x<<1, s, v
+	ADD   y, s, r
+	ORR   $1, v, x // 2x + 1 in the bits that count
+	ASR   $31, v
+	ASR   $31, r
+	LSL   $30, x, u
+	LSL   $30, y, q
+	MSUB  v, u, g0, u
+	MSUB  r, q, g0, q
+	MULW  inv, u
+	MULW  inv, q
+	SXTW  u, u
+	SXTW  q, q
+	SUB   $1, groups
+	CBZ   groups, threedone
+		VMOV  V31.S[1], s // a public g may end it
+	CBNZ  s, threegroup
+
+threedone:
+	RET

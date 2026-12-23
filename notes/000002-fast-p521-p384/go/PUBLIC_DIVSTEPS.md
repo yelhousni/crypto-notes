@@ -1,5 +1,7 @@
 # Variable-time divsteps experiment
 
+This report records the scalar experiment at commit `985af2e6`. The follow-up [native SIMD inversion experiment](PUBLIC_SIMD_INVERSE.md) changes the verification backend selection and supersedes the native results below. Use that earlier commit to reproduce the original tagged ECDSA measurements.
+
 This Go experiment adapts the public inversion strategy in [libsecp256k1](https://github.com/bitcoin-core/secp256k1/blob/master/src/modinv64_impl.h) to both moduli of P-384 and P-521. It batches 60 ordinary divsteps, skips successive even steps using trailing-zero counts, cancels up to six low bits at once and shrinks the signed GCD operands when their leading limbs become redundant. It reuses the existing radix-2^60 modular cofactor update and preserves the curve's inversion scale, including R/2 for the scalar field.
 
 The experiment is slower than the native SIMD inversion. The `publicdivsteps` build tag enables it in ECDSA verification for experimentation. Signing still uses the existing constant-time inversion. The port has been checked against the existing inversion on randomized inputs, zero, one, two, modulus minus one, powers of two and their negatives modulo each prime. This code has not been incorporated into the Lean proofs.

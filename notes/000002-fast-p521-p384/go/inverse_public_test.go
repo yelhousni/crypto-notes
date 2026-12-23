@@ -17,7 +17,7 @@ func publicInverseInputs(m *modulus) []words {
 }
 
 func TestPublicInverse(t *testing.T) {
-	for _, c := range []*curve{p384(), p521()} {
+	for _, c := range subjects() {
 		for _, m := range []*modulus{c.p, c.n} {
 			inputs := append(publicInverseInputs(m), words{}, words{1}, words{2}, wordsOf(new(big.Int).Sub(m.m.big(), big.NewInt(1))))
 			// Long runs of zero bits exercise the trailing-zero skip and
@@ -30,8 +30,12 @@ func TestPublicInverse(t *testing.T) {
 				}
 			}
 			for i, x := range inputs {
-				if got, want := m.inversePublic(&x), m.inverse(&x, false); got != want {
-					t.Fatalf("%s modulus %x input %d (%x): got %x want %x", c.Params().Name, m.m, i, x, got, want)
+				want := m.inverse(&x, false)
+				if got := m.inversePublic(&x); got != want {
+					t.Fatalf("%s modulus %x input %d (%x): got %x want %x", c.name, m.m, i, x, got, want)
+				}
+				if got := m.inversePublicSIMD(&x); got != want {
+					t.Fatalf("%s SIMD modulus %x input %d (%x): got %x want %x", c.name, m.m, i, x, got, want)
 				}
 			}
 		}
@@ -46,6 +50,11 @@ func BenchmarkPublicInverse(b *testing.B) {
 			b.Run(name+"/baseline", func(b *testing.B) {
 				for i := 0; b.Loop(); i++ {
 					_ = m.inverse(&inputs[i&1023], true)
+				}
+			})
+			b.Run(name+"/optimized", func(b *testing.B) {
+				for i := 0; b.Loop(); i++ {
+					_ = m.inversePublicSIMD(&inputs[i&1023])
 				}
 			})
 			b.Run(name+"/batched", func(b *testing.B) {

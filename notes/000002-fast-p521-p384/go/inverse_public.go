@@ -119,3 +119,20 @@ func (md *modulus) inversePublic(x *words) (z words) {
 	}
 	return md.inverse(x, false)
 }
+
+// finishPublic normalizes a signed cofactor in two's complement, optionally
+// negates it according to f, and divides by 64 modulo m. The caller has
+// |d| < 32*m, so adding j*m with 32 <= j < 96 gives a value in [0, 128*m).
+func (md *modulus) finishPublic(d words, negativeF bool) words {
+	if negativeF {
+		var zero words
+		d.sub(&zero, &d)
+	}
+	j := (d[0]*md.inv-32)&63 + 32
+	var carry uint64
+	for i := range d {
+		carry, d[i] = mulAdd(md.m[i], j, d[i], carry)
+	}
+	d.shiftRight(6)
+	return md.reduce(&d)
+}
