@@ -289,7 +289,13 @@ func (k *PublicKey) VerifyRaw(digest, signature []byte) bool {
 	if c.n.inRange(&r)&c.n.inRange(&s) == 0 {
 		return false
 	}
-	e, w := c.digest(digest), c.n.inverse(&s, true)
+	e := c.digest(digest)
+	var w words
+	if usePublicDivsteps {
+		w = c.n.inversePublic(&s)
+	} else {
+		w = c.n.inverse(&s, true)
+	}
 	u1, u2 := c.n.mul(&e, &w), c.n.mul(&r, &w) // e/2s and r/2s, which the sums double
 	g, f := c.public.base(), k.shape.work.Get().(*work)
 	defer k.shape.work.Put(f)
