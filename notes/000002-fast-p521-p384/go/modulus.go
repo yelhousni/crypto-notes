@@ -126,6 +126,14 @@ func (md *modulus) inRange(x *words) uint64 {
 
 // mul returns x·y/2^(64·size) modulo m for x, y < m (Montgomery's multiplication).
 func (md *modulus) mul(x, y *words) words {
+	// The modulus is public. The nine-word no-carry path needs two spare bits.
+	if md.size == 9 && md.m[8] < 1<<62 {
+		return md.mulNoCarry(x, y)
+	}
+	return md.mulGeneric(x, y)
+}
+
+func (md *modulus) mulGeneric(x, y *words) words {
 	var room [10 + 16 + 9 + 16]uint64 // Granite Rapids' prefetcher finds zeros 16 words ahead of the loops over t and z
 	t, z := (*[10]uint64)(room[:]), (*words)(room[26:])
 	*z = *x

@@ -39,7 +39,7 @@ void fastp_reduce(uint64_t *z, const uint64_t *x, const uint64_t *m) {
 enum { LIMBS = SLOT, NEGATED = 2 * SLOT, START = 3 * SLOT }; /* where the last three begin */
 
 /* mul sets z = z·y/2^(64·size) modulo m (Montgomery), for z, y < m < 2^(64·size) and m < 2^575. */
-void fastp_mul(uint64_t *z, const uint64_t *y, const uint64_t *m, int size) {
+static void mul_generic(uint64_t *z, const uint64_t *y, const uint64_t *m, int size) {
   uint64_t t[10] = {0};
   for (int i = 0; i < size; i++) {
     u128 c = 0;
@@ -52,6 +52,68 @@ void fastp_mul(uint64_t *z, const uint64_t *y, const uint64_t *m, int size) {
     t[size] = (uint64_t)(c >> 64);
   }
   fastp_reduce(z, t, m); /* t < 2m < 2^576 */
+}
+
+/* Nine-word CIOS with two spare bits (El Housni and Botrel, TCHES 2023(3),
+ * Algorithm 2). The high halves of the product and
+ * reduction rows can be added directly at the end of each iteration. */
+static void mul_nocarry(uint64_t *z, const uint64_t *y, const uint64_t *m) {
+  uint64_t t[9] = {0};
+  for (int i = 0; i < 9; i++) {
+    u128 c = (u128)z[0] * y[i] + t[0];
+    uint64_t q = (uint64_t)c * m[9];
+    u128 d = (u128)m[0] * q + (uint64_t)c;
+    UNROLL for (int j = 1; j < 9; j++) {
+      c = (u128)z[j] * y[i] + t[j] + (c >> 64);
+      d = (u128)m[j] * q + (uint64_t)c + (d >> 64);
+      t[j - 1] = (uint64_t)d;
+    }
+    t[8] = (uint64_t)(c >> 64) + (uint64_t)(d >> 64);
+  }
+  fastp_reduce(z, t, m);
+}
+
+/* Integrated triangular square (Appendix A of the same paper): each diagonal product occurs once and each
+ * off-diagonal product twice. All row carries fit in a word because m < 2^574. */
+static void square_nocarry(uint64_t *z, const uint64_t *m) {
+  uint64_t t[9] = {0};
+  UNROLL for (int i = 0; i < 9; i++) {
+    uint64_t lo[9], hi[9];
+    UNROLL for (int j = i; j < 9; j++) {
+      u128 p = (u128)z[i] * z[j];
+      lo[j] = (uint64_t)p;
+      hi[j] = (uint64_t)(p >> 64);
+    }
+    u128 c = 0;
+    UNROLL for (int j = i + 1; j < 9; j++, c >>= 64) lo[j] = (uint64_t)(c += (u128)lo[j] * 2);
+    uint64_t high = (uint64_t)c;
+    c = 0;
+    UNROLL for (int j = i; j < 9; j++, c >>= 64) t[j] = (uint64_t)(c += (u128)t[j] + lo[j]);
+    high += (uint64_t)c;
+    c = 0;
+    UNROLL for (int j = i + 1; j < 9; j++, c >>= 64) t[j] = (uint64_t)(c += (u128)t[j] + hi[j - 1]);
+    high += hi[8] + (uint64_t)c;
+    if (i < 8) {
+      c = 0;
+      UNROLL for (int j = i + 2; j < 9; j++, c >>= 64) t[j] = (uint64_t)(c += (u128)t[j] + hi[j - 1]);
+      high += hi[8] + (uint64_t)c;
+    }
+    uint64_t q = t[0] * m[9];
+    c = ((u128)m[0] * q + t[0]) >> 64;
+    UNROLL for (int j = 1; j < 9; j++, c >>= 64) t[j - 1] = (uint64_t)(c += (u128)m[j] * q + t[j]);
+    t[8] = high + (uint64_t)c;
+  }
+  fastp_reduce(z, t, m);
+}
+
+void fastp_mul(uint64_t *z, const uint64_t *y, const uint64_t *m, int size) {
+  if (size == 9 && m[8] < (UINT64_C(1) << 62)) mul_nocarry(z, y, m);
+  else mul_generic(z, y, m, size);
+}
+
+void fastp_square(uint64_t *z, const uint64_t *m, int size) {
+  if (size == 9 && m[8] < (UINT64_C(1) << 62)) square_nocarry(z, m);
+  else mul_generic(z, z, m, size);
 }
 
 /* Limbs are a signed number in radix 2^60: all in use but the last lie in [0, 2^60). */

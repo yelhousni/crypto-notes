@@ -199,6 +199,7 @@ uint64_t fastp_sub(uint64_t *w, const uint64_t *x, const uint64_t *y);
 uint64_t fastp_in_range(const uint64_t *x, const uint64_t *m);
 void fastp_reduce(uint64_t *z, const uint64_t *x, const uint64_t *m);
 void fastp_mul(uint64_t *z, const uint64_t *y, const uint64_t *m, int size);
+void fastp_square(uint64_t *z, const uint64_t *m, int size);
 void fastp_inverse(uint64_t *z, const uint64_t *x, const uint64_t *m, int count, int passes, int public);
 void fastp_power_of_two(uint64_t *z, int k, const uint64_t *m);
 void fastp_new_modulus(uint64_t *m, int scale, int count);
